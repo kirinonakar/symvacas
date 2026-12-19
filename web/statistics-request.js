@@ -68,3 +68,18 @@ export function statisticsRequest(source){
   }
   return {tree:parse(formula),statisticsDatasets};
 }
+
+// Cache one successful literal summary per workspace. Formula cells can refer
+// to Ans, variables or random functions and must always go through the engine.
+export function createSummaryEvaluator(){
+  let last;
+  const flags=new Set(['stats','correlation','overall','categorical','e','E']);
+  return async (source,labels,options,compute)=>{
+    if((source.match(/[A-Za-z_]+/g)||[]).some(token=>!flags.has(token)))return compute();
+    const key=JSON.stringify([labels,options.precision,options.displayDigits,options.angle,options.removeComputationLimit]);
+    if(last?.source===source&&last.key===key)return last.result;
+    const result=await compute();
+    if(result.ok)last={source,key,result};
+    return result;
+  };
+}

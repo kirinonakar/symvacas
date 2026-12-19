@@ -26,7 +26,9 @@ import kotlin.math.abs
     val fitEquation=remember(fitLabel,displayDigits,fitVariables) {if(fitLabel.isBlank())null else regressionFormulaDisplayTree(fitLabel,displayDigits,fitVariables)}
     val raincloud=type=="Raincloud plot"
     val densities=remember(type,series.map {it.second}) {if(type=="Violin + points"||raincloud)series.map {violinDensity(it.second)} else emptyList()}
-    val raincloudSummaries=remember(type,series.map {it.second}) {if(raincloud)series.map {raincloudSummary(it.second)} else emptyList()}
+    val summaries=remember(type,series.map {it.second}) {
+        if(raincloud||type=="Box plot")series.map {distributionSummary(it.second,raincloud)} else emptyList()
+    }
     val frequencies=remember(type,namedBars,series.map {it.second}) {if(type=="Bar"&&namedBars==null)statisticsFrequencyData(series.map {it.second}) else null}
     val histogram=remember(type,histogramKde,series.map {it.second}) {if(type=="Histogram")statisticsHistogramData(series.map {it.second},histogramKde) else null}
     val densityLabel=tr("Density");val kdeUnavailable=tr("KDE unavailable for this series")
@@ -38,6 +40,13 @@ import kotlin.math.abs
     val countLabel=tr("Count");val valueLabel=tr("Value")
     val namedValueLabel=tr(namedBars?.valueLabel ?: "Value");val namedCategoryLabel=tr(namedBars?.categoryLabel ?: "x")
     val distribution=type in listOf("Box plot","Violin + points","Raincloud plot")
+    val distributionRange=remember(distribution,series.map {it.second}) {
+        if(distribution&&series.isNotEmpty()){
+            val lo=series.minOf {it.second.min()}
+            val hi=series.maxOf {it.second.max()}
+            Triple(lo,hi,maxOf(abs(lo),abs(hi)).takeIf {it>0} ?: 1.0)
+        }else null
+    }
     val vertical=distribution&&orientation=="vertical"
     val swarmCache=remember(series.map {it.second},vertical) {mutableMapOf<Int,Pair<Triple<List<Double>,Double,Double>,StatisticsBeeswarm>>()}
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -189,18 +198,16 @@ import kotlin.math.abs
             }
             val axisLabel=if(histogramKde)densityLabel else countLabel
             drawContext.canvas.nativeCanvas.drawText(axisLabel,left,top-3.dp.toPx(),text)
-        } else if(distribution) {
-            val all=series.flatMap {it.second};val scale=all.maxOf {abs(it)}.takeIf {it>0} ?: 1.0
-            val lo=all.min();val hi=all.max();val span=hi/scale-lo/scale
+        } else if(distributionRange!=null) {
+            val (lo,hi,scale)=distributionRange
+            val span=hi/scale-lo/scale
             fun fraction(value:Double)=if(span==0.0).5f else ((value/scale-lo/scale)/span).toFloat()
             fun position(value:Double,index:Int,offset:Float=0f):Offset=if(vertical)Offset(left+width*(index+.5f)/series.size+offset,top+height*(1-fraction(value))) else Offset(left+width*fraction(value),top+height*(index+.5f)/series.size+offset)
-            fun quantile(data:List<Double>,p:Double):Double {val at=(data.size-1)*p;val low=floor(at).toInt();val high=ceil(at).toInt();val f=at-low;return data[low]*(1-f)+data[high]*f}
             series.forEachIndexed {index,entry->
                 val half=minOf(23.dp.toPx(),(if(vertical)width else height)/series.size*(if(raincloud).3f else .35f))
                 val density=if(type=="Violin + points"||raincloud)densities[index] else emptyList()
                 if(type=="Box plot"||raincloud) {
-                    val sorted=entry.second.sorted();val summary=if(raincloud)raincloudSummaries[index] else null
-                    val low=summary?.low ?: sorted.first();val q1=summary?.q1 ?: quantile(sorted,.25);val median=summary?.median ?: quantile(sorted,.5);val q3=summary?.q3 ?: quantile(sorted,.75);val high=summary?.high ?: sorted.last()
+                    val (low,q1,median,q3,high)=summaries[index] ?: return@forEachIndexed
                     val boxCenter=if(raincloud)half*.3f else 0f;val boxHalf=if(raincloud)half*.18f else half
                     drawLine(c.muted,position(low,index,boxCenter),position(high,index,boxCenter),2.dp.toPx())
                     for(value in listOf(low,high))drawLine(c.muted,position(value,index,boxCenter-boxHalf*.6f),position(value,index,boxCenter+boxHalf*.6f),2.dp.toPx())
@@ -250,11 +257,10 @@ import kotlin.math.abs
     }
     }
     PlotExportActions(exports,"symvacas-statistics-plot")
-    if(type=="Box plot")series.forEach {entry->
-        val summary=remember(entry.second) {
-            val sorted=entry.second.sorted()
-            fun q(p:Double):Double {val at=(sorted.size-1)*p;val low=floor(at).toInt();val high=ceil(at).toInt();val f=at-low;return sorted[low]*(1-f)+sorted[high]*f}
-            "min %.4g   Q1 %.4g   median %.4g   Q3 %.4g   max %.4g".format(java.util.Locale.US,sorted.first(),q(.25),q(.5),q(.75),sorted.last())
+    if(type=="Box plot")series.forEachIndexed {index,entry->
+        val stats=summaries[index] ?: return@forEachIndexed
+        val summary=remember(stats) {
+            "min %.4g   Q1 %.4g   median %.4g   Q3 %.4g   max %.4g".format(java.util.Locale.US,stats.low,stats.q1,stats.median,stats.q3,stats.high)
         }
         Text(entry.first.takeIf {it.isNotBlank()}?.let {"$it  $summary"} ?: summary,Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),fontSize=10.sp,color=entry.third,maxLines=1)
     }

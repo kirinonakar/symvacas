@@ -1,4 +1,4 @@
-self.SYMVACAS_CACHE = 'symvacas-static-239c5ece5f501139';
+self.SYMVACAS_CACHE = 'symvacas-static-b16115f8066f71c2';
 self.SYMVACAS_ASSETS = [
   "./",
   "./advanced-statistics-schema.js",

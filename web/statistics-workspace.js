@@ -21,7 +21,7 @@ import {statisticsAddColumn} from './workspace-commands.js';
 import {statisticsSummaryPlan,statisticsOverallPlan,statisticsGroupedColumnTests} from './workspace-commands.js';
 import {statisticsRenameColumn} from './workspace-commands.js';
 import {createPreparationTools} from './statistics-preparation-tools.js';
-import {registerStatisticsHeader} from './statistics-headers.js';
+import {registerStatisticsHeader,statisticsHeaderKeys} from './statistics-headers.js';
 import {statisticsGroupedColumn,defaultStatisticsGroupValues} from './statistics-group-column.js';
 import {createStatisticsUndoHistory} from './statistics-undo.js';
 
@@ -45,6 +45,14 @@ export function newStatisticsDatasetName(requestedName,names,currentName='') {
   return name;
 }
 
+function memoizeStatistics(build){
+  let keys,result;
+  return (...args)=>{
+    if(!keys||args.some((value,i)=>value!==keys[i])){result=build(...args);keys=args;}
+    return result;
+  };
+}
+
 export function createStatisticsWorkspace({state,engine,ui,persist,refreshWorkspaceMath,error,changeMode,replaceInput,graphs,clearResult,onSummary}) {
   const {toast,pickFile,openDialog}=ui;
   let statisticsGraph=null;
@@ -55,9 +63,17 @@ export function createStatisticsWorkspace({state,engine,ui,persist,refreshWorksp
   document.querySelector('[data-run="statistics-summary"]').addEventListener("click",()=>{summaryOp="stats";},true);
   $("statistics-summary-correlation").onclick=()=>{summaryOp="correlation";onSummary?.();};
   $('statistics-summary-overall').onclick=()=>{summaryOp='overall';return onSummary?.();};
-  const summaryPlan=()=>summaryOp==='overall'?statisticsOverallPlan(value('statistics-data'),dataKind()):statisticsSummaryPlan(value('statistics-data'),dataKind(),Number(value('statistics-summary-column')));
-  const summaryExpression=()=>summaryOp!=='correlation'?summaryPlan().source:statisticsCommand(value("statistics-data"),{op:summaryOp,column:Number(value("statistics-summary-column")),kind:dataKind()});
-  const summaryTermLabels=()=>{const labels=statisticsColumnLabels(value("statistics-data"),dataKind());return summaryOp==="correlation"?{'sample:1':labels[0],'sample:2':labels[1]}:summaryPlan().termLabels;};
+  const summaryPlan=memoizeStatistics((source,kind,op,column)=>{
+    if(op==='overall')return statisticsOverallPlan(source,kind);
+    if(op==='correlation'){
+      const labels=statisticsColumnLabels(source,kind);
+      return {source:statisticsCommand(source,{op,column,kind}),termLabels:{'sample:1':labels[0],'sample:2':labels[1]}};
+    }
+    return statisticsSummaryPlan(source,kind,column);
+  });
+  const currentSummary=()=>summaryPlan(value('statistics-data'),dataKind(),summaryOp,Number(value('statistics-summary-column')),statisticsHeaderKeys().join(','));
+  const summaryExpression=()=>currentSummary().source;
+  const summaryTermLabels=()=>currentSummary().termLabels;
   const analysisPanels={};
   const analysisErrorId=panel=>panel==='statistics'?'statistics-analysis-error':`${panel}-error`;
   function showAnalysisError(message,panel) {
@@ -236,16 +252,20 @@ export function createStatisticsWorkspace({state,engine,ui,persist,refreshWorksp
   let parsedData={};
   function dataRows(){const source=value('statistics-data'),kind=dataKind();if(parsedData.source!==source||parsedData.kind!==kind)parsedData={source,kind,rows:statisticsDataRows(source,kind)};return parsedData.rows;}
   function statisticsExpression(op=value('statistics-op')){return statisticsCommand(value('statistics-data'),{op,kind:dataKind(),column:Number(value('statistics-column')),extra:value('statistics-extra')||'0',tail:value('statistics-tail'),sigma:value('statistics-sigma'),sigmaY:value('statistics-sigma-y'),yatesCorrection:$('statistics-yates').checked,regression:regressionMode(),degree:value('regression-degree'),alpha:$('regression-alpha-cv').checked?'cv':value('regression-alpha'),l1Ratio:value('regression-ratio'),svmKernel:value('regression-svm-kernel'),svmC:value('regression-svm-c'),svmGamma:value('regression-svm-gamma'),svmEpsilon:value('regression-svm-epsilon'),trees:value('regression-trees'),maxDepth:value('regression-depth'),seed:value('regression-seed'),responseColumn:Number(value('regression-response')),formula:value('regression-formula'),variable:value('regression-variable'),initials:value('regression-initials'),grouping:value('statistics-grouping'),groupColumns:value('statistics-group-columns-choice'),firstGroup:value('statistics-first-group'),secondGroup:value('statistics-second-group'),groupColumn:Number(value('statistics-group-column')),valueColumn:Number(value('statistics-value-column')),valueColumns:value('statistics-t-columns-choice'),matching:value('statistics-pair-matching'),subjectColumn:Number(value('statistics-subject-column')),anovaMethod:value('statistics-anova-method'),independentMethod:value('statistics-t-method'),firth:value('regression-firth'),priorSD:value('regression-prior-sd'),credibleLevel:value('regression-credible-level'),varianceShape:value('regression-variance-shape'),varianceScale:value('regression-variance-scale'),bayesianMethod:value('regression-bayesian-method'),nutsSamples:value('regression-nuts-samples'),nutsWarmup:value('regression-nuts-warmup'),nutsMaxDepth:value('regression-nuts-max-depth'),nutsSeed:value('regression-nuts-seed'),nutsChains:value('regression-nuts-chains')});}
+  const cachedAnalysis=memoizeStatistics((source,options)=>statisticsAnalysisData(source,JSON.parse(options)));
+  const analysisPlan=()=>cachedAnalysis(value('statistics-data'),JSON.stringify({op:value('statistics-op'),kind:dataKind(),column:Number(value('statistics-column')),grouping:value('statistics-grouping'),groupColumns:value('statistics-group-columns-choice'),firstGroup:value('statistics-first-group'),secondGroup:value('statistics-second-group'),groupColumn:Number(value('statistics-group-column')),valueColumn:Number(value('statistics-value-column')),valueColumns:value('statistics-t-columns-choice'),matching:value('statistics-pair-matching'),subjectColumn:Number(value('statistics-subject-column')),anovaMethod:value('statistics-anova-method'),independentMethod:value('statistics-t-method')}),statisticsHeaderKeys().join(','));
+  const cachedLabels=memoizeStatistics((source,kind)=>statisticsColumnLabels(source,kind));
+  const dataLabels=()=>cachedLabels(value('statistics-data'),dataKind(),statisticsHeaderKeys().join(','));
   function analysisSummary(){
-    const plan=statisticsAnalysisData(value('statistics-data'),{op:value('statistics-op'),kind:dataKind(),column:Number(value('statistics-column')),grouping:value('statistics-grouping'),groupColumns:value('statistics-group-columns-choice'),firstGroup:value('statistics-first-group'),secondGroup:value('statistics-second-group'),groupColumn:Number(value('statistics-group-column')),valueColumn:Number(value('statistics-value-column')),valueColumns:value('statistics-t-columns-choice'),matching:value('statistics-pair-matching'),subjectColumn:Number(value('statistics-subject-column')),anovaMethod:value('statistics-anova-method'),independentMethod:value('statistics-t-method')});
+    const plan=analysisPlan();
     if(plan.comparisons)return plan.comparisons.map(item=>`${item.label}: ${item.labels.map((label,i)=>`${label} (n=${item.samples[i].length})`).join(' ↔ ')}${item.omitted?` · ${t('Incomplete pairs omitted')}: ${item.omitted}`:''}`).join(' · ');
-    if(plan.paired){const names=statisticsColumnNames(dataColumns()),labels=statisticsColumnLabels(value('statistics-data'),dataKind());return `${t('Compared columns')}: ${plan.samples.map(sample=>value('statistics-grouping')==='groups'&&!plan.categorical?sample.label:labels[names.indexOf(sample.label)]||sample.label).join(' ↔ ')} · ${t('Complete pairs')}: ${plan.pairs.length}${plan.omitted?` · ${t('Incomplete pairs omitted')}: ${plan.omitted}`:''}`;}
-    return `${t('Analyzed groups')} (${plan.samples.length}): ${plan.samples.map(sample=>`${value('statistics-grouping')==='groups'?sample.label:statisticsColumnLabels(value('statistics-data'),dataKind())[statisticsColumnNames(dataColumns()).indexOf(sample.label)]||sample.label} (n=${sample.values?.length||0})`).join(' · ')}`;
+    if(plan.paired){const names=statisticsColumnNames(dataColumns()),labels=dataLabels();return `${t('Compared columns')}: ${plan.samples.map(sample=>value('statistics-grouping')==='groups'&&!plan.categorical?sample.label:labels[names.indexOf(sample.label)]||sample.label).join(' ↔ ')} · ${t('Complete pairs')}: ${plan.pairs.length}${plan.omitted?` · ${t('Incomplete pairs omitted')}: ${plan.omitted}`:''}`;}
+    return `${t('Analyzed groups')} (${plan.samples.length}): ${plan.samples.map(sample=>`${value('statistics-grouping')==='groups'?sample.label:dataLabels()[statisticsColumnNames(dataColumns()).indexOf(sample.label)]||sample.label} (n=${sample.values?.length||0})`).join(' · ')}`;
   }
   function analysisTermLabels(){
-    const plan=statisticsAnalysisData(value('statistics-data'),{op:value('statistics-op'),kind:dataKind(),column:Number(value('statistics-column')),grouping:value('statistics-grouping'),groupColumns:value('statistics-group-columns-choice'),firstGroup:value('statistics-first-group'),secondGroup:value('statistics-second-group'),groupColumn:Number(value('statistics-group-column')),valueColumn:Number(value('statistics-value-column')),valueColumns:value('statistics-t-columns-choice'),matching:value('statistics-pair-matching'),subjectColumn:Number(value('statistics-subject-column')),anovaMethod:value('statistics-anova-method'),independentMethod:value('statistics-t-method')});
+    const plan=analysisPlan();
     if(plan.termLabels)return plan.termLabels;
-    const names=statisticsColumnNames(dataColumns()),labels=statisticsColumnLabels(value('statistics-data'),dataKind());
+    const names=statisticsColumnNames(dataColumns()),labels=dataLabels();
     const selected=plan.samples.map(sample=>value('statistics-grouping')==='groups'&&!plan.categorical?sample.label:labels[names.indexOf(sample.label)]||sample.label);
     return plan.categorical?statisticsCategoryLabels(plan.pairs,...selected):Object.fromEntries(selected.map((label,i)=>[`sample:${i+1}`,label]));
   }
@@ -470,12 +490,13 @@ export function createStatisticsWorkspace({state,engine,ui,persist,refreshWorksp
     const refresh=()=>{editorRefreshTimer=null;statisticsControls();refreshWorkspaceMath();persist();};
     if(editGroup)editorRefreshTimer=setTimeout(refresh,150);else refresh();
   }
+  const plotPanels=memoizeStatistics((rows,grouping,kind,source)=>statisticsPlotPanels(rows,{grouping,columnCount:statisticsColumnCount(kind),columnNames:statisticsColumnLabels(source,kind)}));
   let gridSnapshot={};
   function statisticsGrid(){
     const source=value('statistics-data'),kind=dataKind(),language=t('Edit column header'),current=$('statistics-grid').firstElementChild;
     if(current&&gridSnapshot.source===source&&gridSnapshot.kind===kind&&gridSnapshot.language===language){current.refreshEditableTable?.();return;}
     const rows=editorRows(),columns=dataColumns();
-    const table=editableTable({rows:rows.length,columns:statisticsColumnLabels(value('statistics-data'),dataKind()),label:t('Stats data'),value:(row,col)=>rows[row][col]||'',
+    const table=editableTable({rows:rows.length,columns:dataLabels(),label:t('Stats data'),value:(row,col)=>rows[row][col]||'',
       viewport:$('statistics-grid'),
       normalizePaste:statisticsPasteCell,
       onInput:(row,col,cell)=>{while(rows[row].length<columns)rows[row].push('');rows[row][col]=cell;writeRows(rows,`cell:${row}:${col}`);},
@@ -548,7 +569,7 @@ export function createStatisticsWorkspace({state,engine,ui,persist,refreshWorksp
     }catch(exc){error(exc.message);}
   };
   function groupColumnKey(){return JSON.stringify([value('statistics-data'),dataKind(),value('statistics-group-column-source'),value('statistics-group-column-cuts'),value('statistics-group-column-header'),value('statistics-group-column-values')]);}
-  function updateGroupColumn(names=statisticsColumnLabels(value('statistics-data'),dataKind())){
+  function updateGroupColumn(names=dataLabels()){
     const select=$('statistics-group-column-source'),signature=JSON.stringify(names);
     if(signature!==groupColumnNames){
       const previous=Number(groupColumnInitialized?select.value:state.fields[select.id]??0);
@@ -638,11 +659,11 @@ export function createStatisticsWorkspace({state,engine,ui,persist,refreshWorksp
     if(type==='scatter'){
       const data=statisticsScatterData(dataRows(),{columnCount:dataColumns(),grouping:value('statistics-plot-grouping'),xColumn:Number(value('statistics-scatter-x')),yColumn:Number(value('statistics-scatter-y'))});
       const fitted=dataColumns()===2&&data.xColumn===(statisticsGraph.xColumn??0)&&data.yColumn===(statisticsGraph.yColumn??1);
-      const names=statisticsColumnLabels(value('statistics-data'),dataKind());
+      const names=dataLabels();
       statisticsPlot(container,[],{...options,scatterData:data,curve:fitted?options.curve:[],xAxisLabel:fitted&&statisticsGraph.fit?options.xAxisLabel:names[data.xColumn],yAxisLabel:fitted&&statisticsGraph.fit?options.yAxisLabel:names[data.yColumn]});return;
     }
     if(type==='bar'&&dataKind()!=='list'){
-      const namedBars=statisticsNamedBarData(dataRows(),{columnCount:dataColumns(),columnNames:statisticsColumnLabels(value('statistics-data'),dataKind()),grouping:dataColumns()<=2?'columns':value('statistics-plot-grouping')});
+      const namedBars=statisticsNamedBarData(dataRows(),{columnCount:dataColumns(),columnNames:dataLabels(),grouping:dataColumns()<=2?'columns':value('statistics-plot-grouping')});
       statisticsPlot(container,[],{...options,namedBars});return;
     }
     if(type==='heatmap'){
@@ -666,7 +687,7 @@ export function createStatisticsWorkspace({state,engine,ui,persist,refreshWorksp
       worker.onerror=event=>{if(clusterRun!==run)return;cancelClustering();container.replaceChildren();error(event.message||'Clustering failed');};
       worker.postMessage({data,options:clusterOptions});return;
     }
-    const panels=statisticsPlotPanels(dataRows(),{grouping:value('statistics-plot-grouping'),columnCount:dataColumns(),columnNames:statisticsColumnLabels(value('statistics-data'),dataKind())});
+    const panels=plotPanels(dataRows(),value('statistics-plot-grouping'),dataKind(),value('statistics-data'));
     if(panels.length===1&&!panels[0].label){statisticsPlot(container,statisticsGraph.rows,{...options,series:panels[0].series});return;}
     container.replaceChildren(...panels.map(panel=>{
       const section=element('section','','statistics-plot-panel'),chart=element('div');
@@ -681,7 +702,7 @@ export function createStatisticsWorkspace({state,engine,ui,persist,refreshWorksp
   function showRegression(result) {
     const rows=numericStatisticsRows(dataRows()),names=statisticsColumnNames(dataColumns()),logistic=(regressionMode().startsWith('logistic')||regressionMode()==='bayeslogistic');
     const response=['multiple','logistic','polynomial','ridge','lasso','elasticnet','logisticridge','logisticlasso','logisticelasticnet','randomforest','randomforestclassifier','randomforestregressor','svm','svc','svr','bayeslinear','bayeslogistic'].includes(regressionMode())?Number(value('regression-response')):names.length-1,predictors=names.filter((_,i)=>i!==response);
-    const parameterLabels=regressionParameterLabels(regressionMode(),statisticsColumnLabels(value('statistics-data'),dataKind()),response);
+    const parameterLabels=regressionParameterLabels(regressionMode(),dataLabels(),response);
     const variables=Object.fromEntries(predictors.map((name,i)=>[names.length===2?'x':`x${i+1}`,name]));
     let displayed=result.decimal||result.exact;
     if(logistic||['polynomial','ridge','lasso','elasticnet','bayeslinear'].includes(regressionMode())||names.length>2){

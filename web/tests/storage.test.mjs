@@ -67,3 +67,45 @@ test('overlapping writes capture independent snapshots and finish in request ord
   assert.equal(await first,true);assert.equal(await second,true);
   assert.equal((await f.fresh().readState()).fields.expression,'10');
 });
+
+test('two tabs merge variables across settings changes, storage tiers and deletions',async()=>{
+  const f=fixture(),a=f.storage,b=f.fresh();
+  const x=await a.readState(),y=await b.readState();
+  x.variables={A:{kind:'number',value:'42'}};
+  assert.equal(await a.writeState(x),true);
+  y.theme='dark';
+  assert.equal(await b.writeState(y),true);
+  assert.deepEqual((await f.fresh().readState()).variables,x.variables);
+  y.variables={B:{kind:'number',value:'2'}};
+  x.variables.A={kind:'number',value:'4'.repeat(6000)};
+  assert.deepEqual(await Promise.all([a.writeState(x),b.writeState(y)]),[true,true]);
+  assert.deepEqual((await f.fresh().readState()).variables,{...x.variables,...y.variables});
+  delete x.variables.A;
+  assert.equal(await a.writeState(x),true);
+  y.theme='light';
+  assert.equal(await b.writeState(y),true);
+  assert.deepEqual((await f.fresh().readState()).variables,y.variables);
+});
+
+test('stale replacements and conflicting edits never silently overwrite another tab',async()=>{
+  const f=fixture(),a=f.storage,b=f.fresh();
+  await a.writeState({variables:{X:1}});
+  await b.readState();
+  await a.writeState({variables:{X:2}});
+  assert.equal(await b.writeState({variables:{}},{replace:true}),false);
+  let conflicts=0;
+  assert.equal(await b.writeState({variables:{X:3}},{onConflict:()=>conflicts++}),false);
+  assert.equal(conflicts,1);
+  assert.deepEqual((await f.fresh().readState()).variables,{X:2});
+});
+
+test('disabled history stays empty on replace, backup and restore',async()=>{
+  const {createPersistence,persistentSnapshot}=await import('../app-state.js');
+  const f=fixture(),state={persistHistory:false,history:[{source:'1+2'}],variables:{}};
+  const p=createPersistence({state,saveState:f.storage.writeState});
+  assert.equal(await p.replace(state),true);
+  assert.deepEqual((await f.fresh().readState()).history,[]);
+  assert.deepEqual(createAppState(state).history,[]);
+  assert.deepEqual(persistentSnapshot(state).history,[]);
+  assert.equal(state.history.length,1);
+});

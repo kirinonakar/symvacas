@@ -24,6 +24,8 @@ internal data class UtilityCalculation(
 class CalculatorModel(application: Application) : AndroidViewModel(application) {
     internal var storageReplaced=false
         private set
+    private val saveCache = SaveCache()
+    internal val summaryCache = SummaryCache()
     private val prefs = application.getSharedPreferences("calculator",0)
     // Content URIs refer to grants on this device and must not follow a restored draft.
     private val localPrefs = application.getSharedPreferences("calculator-local",0)
@@ -207,7 +209,7 @@ class CalculatorModel(application: Application) : AndroidViewModel(application) 
     var wordWrap by mutableStateOf(prefs.getBoolean("wordWrap",false))
     var typedParens by mutableStateOf<List<IntRange>>(emptyList())
         private set
-    var history by mutableStateOf(loadHistory())
+    var history by mutableStateOf(if(persistHistory)loadHistory() else emptyList())
         private set
     var variables by mutableStateOf(loadObject("variables"))
         internal set
@@ -617,8 +619,8 @@ class CalculatorModel(application: Application) : AndroidViewModel(application) 
         functions=FunctionTransfer.removeExpiredAnswerFunctions(functions,variables.optJSONObject("Ans"))
         val editor=prefs.edit()
         editor.putString("expression",this.editor.source).putInt("cursor",this.editor.cursor).putString("mode",mode).putString("angle",angle).putString("theme",theme)
-            .putString("result",result?.toString() ?: "{}").putString("resultSource",resultSource).putBoolean("committed",committed)
-            .putString("inputAnswer",inputAnswer?.toString() ?: "{}").putString("answerDisplay",answerDisplay?.toString() ?: "{}").putString("lastAnswerResult",lastAnswerResult?.toString() ?: "{}")
+            .putString("result",saveCache.encode("result",result) { result?.toString() ?: "{}" }).putString("resultSource",resultSource).putBoolean("committed",committed)
+            .putString("inputAnswer",saveCache.encode("inputAnswer",inputAnswer) { inputAnswer?.toString() ?: "{}" }).putString("answerDisplay",saveCache.encode("answerDisplay",answerDisplay) { answerDisplay?.toString() ?: "{}" }).putString("lastAnswerResult",saveCache.encode("lastAnswerResult",lastAnswerResult) { lastAnswerResult?.toString() ?: "{}" })
             .putString("resultDisplayMode",resultDisplayMode.name.lowercase()).putBoolean("thousandsSeparator",thousandsSeparator)
             .putString("displayShortcuts",JSONArray(displayShortcuts.map {JSONObject().put("label",it.label).put("input",it.input).put("source",it.source)}).toString())
             .putString("catalogRecent",JSONArray(catalogRecent).toString()).putString("catalogFavorites",JSONArray(catalogFavorites).toString())
@@ -629,13 +631,15 @@ class CalculatorModel(application: Application) : AndroidViewModel(application) 
             .putBoolean("copyAsLatex",copyAsLatex)
             .putBoolean("removeComputationLimit",removeComputationLimit)
             .putString("graphColors",JSONArray(graphColors).toString())
-            .putString("variables",variables.toString()).putString("functions",functions.toString()).putString("assumptions",assumptions.toString())
+            .putString("variables",saveCache.encode("variables",variables) { variables.toString() }).putString("functions",saveCache.encode("functions",functions) { functions.toString() }).putString("assumptions",saveCache.encode("assumptions",assumptions) { assumptions.toString() })
             .putString("equationKind",equationKind).putString("equationCoefficients",JSONArray(equationCoefficients).toString())
             .putString("equationSystem",equationSystem).putString("equationGeneral",equationGeneral).putString("equationVariables",equationVariables)
             .putString("equationVariable",equationVariable).putString("equationGuess",equationGuess).putBoolean("equationNumeric",equationNumeric)
             .putString("equationOde",equationOde).putString("equationOdeFunction",equationOdeFunction).putString("equationOdeVariable",equationOdeVariable)
             .putString("equationOdeInitial",equationOdeInitial).putString("equationPde",equationPde).putString("equationPdeFunction",equationPdeFunction).putString("equationPdeHint",equationPdeHint)
-            .putString("history",if(persistHistory) JSONArray(history.map { JSONObject().put("id",it.id).put("source",it.source).put("exact",it.exact).put("decimal",it.decimal).put("mode",it.mode).put("favorite",it.favorite).put("inputTree",it.inputTree).put("response",it.response).put("answer",it.answer) }).toString() else "[]")
+            .putString("history",saveCache.encode("history",if(persistHistory)history else null) {
+                if(persistHistory) JSONArray(history.map { JSONObject().put("id",it.id).put("source",it.source).put("exact",it.exact).put("decimal",it.decimal).put("mode",it.mode).put("favorite",it.favorite).put("inputTree",it.inputTree).put("response",it.response).put("answer",it.answer) }).toString() else "[]"
+            })
         graphState.writeTo(editor)
         statisticsState.writeTo(editor)
         pythonState.writeTo(editor)

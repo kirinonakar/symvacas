@@ -25,3 +25,25 @@ test('unread registry blocks writes and reports the read failure',async()=>{
   await storage.readState({onError:error=>failure=error});
   assert.match(failure.message,/Invalid registry/);assert.equal(await storage.writeState({datasets:{}}),false);assert.equal(saved,false);
 });
+
+test('a failed preferences write cannot resurrect a deleted native dataset',async()=>{
+  let local={datasets:{series:'1,2'},datasetKinds:{series:'xy'}},fail=false;
+  const registry={};
+  const open=()=>createDesktopStorage({
+    readState:async()=>structuredClone(local),
+    writeState:async next=>{if(fail)return false;local=structuredClone(next);return true;}
+  },async(_,{changes,bootstrap})=>{
+    for(const [key,value] of Object.entries(changes)){
+      if(bootstrap&&registry[key])continue;
+      if(value===null)delete registry[key];else registry[key]=value;
+    }
+    return {datasets:structuredClone(registry)};
+  });
+  const first=open();
+  assert.deepEqual((await first.readState()).datasets,{series:'1,2'});
+  assert.equal(Object.hasOwn(local,'datasets'),false);
+  fail=true;
+  assert.equal(await first.writeState({datasets:{},datasetKinds:{}}),false);
+  assert.deepEqual(registry,{});
+  assert.deepEqual((await open().readState()).datasets,{});
+});

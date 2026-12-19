@@ -464,3 +464,10 @@ internal fun String.splitCsvRecord():List<String> {
     }
     cells+=current.toString().trim();return cells
 }
+
+// Keep one extra column on either side for keyboard navigation and partial cells.
+internal fun visibleStatisticsColumns(scroll:Int,viewport:Int,fixed:Int,width:Float,count:Int):IntRange {
+    val first=((scroll-fixed)/width).toInt().coerceIn(0,count-1)
+    val last=((scroll+viewport-fixed)/width).toInt().coerceIn(first,count-1)
+    return maxOf(0,first-1)..minOf(count-1,last+1)
+}

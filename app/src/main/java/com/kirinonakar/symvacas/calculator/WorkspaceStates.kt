@@ -250,6 +250,7 @@ internal class GraphState(private val prefs:SharedPreferences) {
 
 /** Statistics datasets and regression work share the backed-up calculator.xml file. */
 internal class StatisticsState(private val prefs:SharedPreferences) {
+    private val saveCache = SaveCache()
     init {com.kirinonakar.symvacas.ui.restoreStatisticsHeaderKeys(prefs.getString("statisticsHeaderKeys","[]") ?: "[]")}
     var result by mutableStateOf<JSONObject?>(prefs.jsonObject("statisticsResult").takeIf {it.has("exact")})
     var regressionResult by mutableStateOf<JSONObject?>(prefs.jsonObject("statisticsRegressionResult").takeIf {it.has("regression")})
@@ -381,8 +382,8 @@ internal class StatisticsState(private val prefs:SharedPreferences) {
     fun clearRegression() {regressionResult=null;regressionCurve=emptyList();regressionFit="";regressionData="";regressionMode="";regressionCorrelation=null;regressionParameters=emptyList();regressionReport=null;regressionResponseColumn=null;regressionBusy=false}
 
     fun writeTo(editor:SharedPreferences.Editor) {
-        editor.putString("statisticsResult",result?.toString()).putString("statisticsRegressionResult",regressionResult?.toString())
-            .putString("statisticsSectionExpansion",sectionExpansion.toString()).putString("dataSets",dataSets.toString())
+        editor.putString("statisticsResult",saveCache.encode("statisticsResult",result) { result?.toString() }).putString("statisticsRegressionResult",saveCache.encode("statisticsRegressionResult",regressionResult) { regressionResult?.toString() })
+            .putString("statisticsSectionExpansion",sectionExpansion.toString()).putString("dataSets",saveCache.encode("dataSets",dataSets) { dataSets.toString() })
             .putBoolean("statisticsAutoColumns",statisticsAutoColumns)
             .putString("statisticsHeaderKeys",com.kirinonakar.symvacas.ui.statisticsHeaderKeys()).putString("statisticsPlotOrientation",statisticsPlotOrientation)
             .putInt("statisticsScatterX",statisticsScatterX).putInt("statisticsScatterY",statisticsScatterY)
@@ -393,9 +394,9 @@ internal class StatisticsState(private val prefs:SharedPreferences) {
             .putBoolean("statisticsIsNew",statisticsIsNew).putBoolean("statisticsCsv",statisticsCsv)
             .putString("regressionFit",regressionFit).putString("regressionData",regressionData)
             .putString("regressionMode",regressionMode).putString("regressionCorrelation",regressionCorrelation?.toString())
-            .putString("regressionReport",regressionReport?.toString()).putInt("regressionResponseColumn",regressionResponseColumn ?: -1)
-            .putString("regressionParameters",JSONArray(regressionParameters.map {JSONArray().put(it.first).put(it.second)}).toString())
-            .putString("regressionCurve",regressionCurve?.let {list->JSONArray(list.map {point->JSONArray().put(point.first).put(point.second)}).toString()} ?: "[]")
+            .putString("regressionReport",saveCache.encode("regressionReport",regressionReport) { regressionReport?.toString() }).putInt("regressionResponseColumn",regressionResponseColumn ?: -1)
+            .putString("regressionParameters",saveCache.encode("regressionParameters",regressionParameters) { JSONArray(regressionParameters.map {JSONArray().put(it.first).put(it.second)}).toString() })
+            .putString("regressionCurve",saveCache.encode("regressionCurve",regressionCurve) { regressionCurve?.let {list->JSONArray(list.map {point->JSONArray().put(point.first).put(point.second)}).toString()} ?: "[]" })
     }
 }
 

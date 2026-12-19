@@ -25,7 +25,7 @@ export function createAppState(saved={},browserLanguage='en') {
     functions:{...objectOrEmpty(saved.functions)},
     datasets:objectOrEmpty(saved.datasets),
     datasetKinds:objectOrEmpty(saved.datasetKinds),
-    history:Array.isArray(saved.history)?saved.history.filter(calculatorHistoryEntry).slice(0,500):[],
+    history:saved.persistHistory!==false&&Array.isArray(saved.history)?saved.history.filter(calculatorHistoryEntry).slice(0,500):[],
     favorites:Array.isArray(saved.favorites)?saved.favorites:[],
     recent:Array.isArray(saved.recent)?saved.recent:[],
     removeComputationLimit:saved.removeComputationLimit===true,
@@ -95,13 +95,16 @@ export function restoreSelect(state,id) {
   if(state.fields[id]!==undefined&&Array.from($(id).options).some(o=>o.value===String(state.fields[id])))$(id).value=String(state.fields[id]);
 }
 
+export function persistentSnapshot(state){return state.persistHistory===false?{...state,history:[]}:state;}
+
+const conflictMessage='다른 탭에서 변경한 내용과 충돌해 저장하지 못했습니다. 현재 작업을 내보낸 후 새로고침하세요.';
 export function createPersistence({state,snapshot,onPersist,toast,saveState=writeState}) {
   let saveTimer=null,writeTimer=null,storageWarning=false,stopped=false;
   async function save(){
     clearTimeout(writeTimer);writeTimer=null;
-    let saved=false;
-    try{saved=await saveState({...state,history:state.persistHistory?state.history:[]});}catch{}
-    if(!saved&&!storageWarning){storageWarning=true;toast('브라우저 저장 공간을 사용할 수 없어 이번 세션에서만 보관합니다.');}
+    let saved=false,conflict=false;
+    try{saved=await saveState(persistentSnapshot(state),{onConflict:()=>{conflict=true;}});}catch{}
+    if(!saved&&!storageWarning){storageWarning=true;toast(conflict?conflictMessage:'브라우저 저장 공간을 사용할 수 없어 이번 세션에서만 보관합니다.');}
     if(saved)storageWarning=false;
     return saved;
   }
@@ -125,9 +128,10 @@ export function createPersistence({state,snapshot,onPersist,toast,saveState=writ
   async function replace(next){
     if(stopped)return false;
     dispose();
-    let saved=false;
-    try{saved=await saveState(next);}catch{}
+    let saved=false,conflict=false;
+    try{saved=await saveState(persistentSnapshot(next),{replace:true,onConflict:()=>{conflict=true;}});}catch{}
     if(!saved)stopped=false;
+    if(conflict)throw new Error(conflictMessage);
     return saved;
   }
   return {persist,schedulePersist,flush,replace,dispose};

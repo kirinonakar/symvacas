@@ -78,9 +78,18 @@ function svgChart(label,width,height){
   return {svg,node};
 }
 
+// Panel series are immutable snapshots. Releasing a panel also releases its
+// summaries, while changes to theme, orientation or display digits reuse them.
+const plotCache=new WeakMap();
+function cachedPlot(series,key,compute){
+  let cache=plotCache.get(series);
+  if(!cache){cache=new Map();plotCache.set(series,cache);}
+  if(!cache.has(key))cache.set(key,compute());
+  return cache.get(key);
+}
 function drawHistogram(container,series,digits,kde){
   if(!series.some(entry=>entry.values.some(Number.isFinite))){container.replaceChildren();return;}
-  const data=statisticsHistogramData(series.map(entry=>entry.values),kde),{svg,node}=svgChart('Histogram',800,400);
+  const data=cachedPlot(series,kde?"kde":"histogram",()=>statisticsHistogramData(series.map(entry=>entry.values),kde)),{svg,node}=svgChart('Histogram',800,400);
   svg.setAttribute('data-y-axis',kde?'density':'count');
   const colors=['var(--accent)','#a04c75','#3b70bd'],left=kde?95:70,width=730-left,baseline=340,height=290,peak=data.peak*(kde?1.08:1);
   const px=value=>left+(value-data.viewMinimum)/(data.viewMaximum-data.viewMinimum)*width,py=value=>baseline-height*value/peak;
@@ -116,7 +125,7 @@ function drawHistogram(container,series,digits,kde){
 }
 
 function drawFrequencyBars(container,series,digits){
-  const data=statisticsFrequencyData(series.map(entry=>entry.values));
+  const data=cachedPlot(series,'frequency',()=>statisticsFrequencyData(series.map(entry=>entry.values)));
   if(!data.values.length){container.replaceChildren();return;}
   const {svg,node}=svgChart('Bar',800,400),colors=['var(--accent)','#a04c75','#3b70bd'];
   const left=60,baseline=340,width=680,height=300;
@@ -181,15 +190,21 @@ function drawNamedBars(container,data,digits){
 }
 
 function drawDistribution(container,series,digits,type,orientation){
-  series=series.map(entry=>({...entry,values:entry.values.filter(Number.isFinite)})).filter(entry=>entry.values.length);
+  series=cachedPlot(series,'finite',()=>series.map(entry=>({...entry,values:entry.values.filter(Number.isFinite)})).filter(entry=>entry.values.length));
   if(!series.some(entry=>entry.values.length)){container.replaceChildren();return;}
   const raincloud=type==='raincloud';
   const vertical=orientation==='vertical',width=vertical?Math.max(800,series.length*90+130):800,height=vertical?440:Math.max(300,series.length*90+70);
   const {svg,node}=svgChart(raincloud?'Raincloud plot':type==='box'?'Box plot':'Violin + points',width,height);
   svg.dataset.orientation=vertical?'vertical':'horizontal';
   if(type==='violin'||raincloud)svg.dataset.rawLayout='beeswarm';
-  const all=series.flatMap(entry=>entry.values),scale=all.reduce((a,b)=>Math.max(a,Math.abs(b)),0)||1;
-  const minimum=all.reduce((a,b)=>Math.min(a,b)),maximum=all.reduce((a,b)=>Math.max(a,b)),span=maximum/scale-minimum/scale;
+  const {scale,minimum,maximum,span}=cachedPlot(series,'range',()=>{
+    let minimum=Infinity,maximum=-Infinity;
+    for(const entry of series)for(const value of entry.values){
+      minimum=Math.min(minimum,value);maximum=Math.max(maximum,value);
+    }
+    const scale=Math.max(Math.abs(minimum),Math.abs(maximum))||1;
+    return {scale,minimum,maximum,span:maximum/scale-minimum/scale};
+  });
   const fraction=value=>span?(value/scale-minimum/scale)/span:.5;
   const axis=value=>vertical?height-80-fraction(value)*(height-120):110+fraction(value)*630;
   const lane=index=>vertical?110+(index+.5)*(width-150)/series.length:45+index*90;
@@ -201,20 +216,21 @@ function drawDistribution(container,series,digits,type,orientation){
     node('text',{x:vertical?100:110+fraction*630,y:vertical?axis(value)+5:height-20,fill:'var(--muted)','text-anchor':vertical?'end':'middle','font-size':14,'data-value-tick':value},displayNumber(value,digits,true));
   }
   series.forEach((entry,index)=>{
-    const center=lane(index),color=colors[index%colors.length],density=type==='violin'||raincloud?violinDensity(entry.values):[];
+    const center=lane(index),color=colors[index%colors.length],density=type==='violin'||raincloud?cachedPlot(entry.values,'violin',()=>violinDensity(entry.values)):[];
     const label=node('text',{x:vertical?center:20,y:vertical?height-52:center+5,fill:'var(--ink)','font-size':14,'text-anchor':vertical?'middle':'start'},entry.label.length>12?`${entry.label.slice(0,11)}…`:entry.label);
     node('title',{},entry.label,label);
     node('text',{x:vertical?center:20,y:vertical?height-32:center+23,fill:'var(--muted)','font-size':12,'text-anchor':vertical?'middle':'start'},`n=${entry.values.length}`);
     if((type==='box'||raincloud)&&entry.values.length){
-      const values=[...entry.values].sort((a,b)=>a-b),q=p=>{const at=(values.length-1)*p,lo=Math.floor(at),hi=Math.ceil(at),f=at-lo;return values[lo]*(1-f)+values[hi]*f;};
-      const {low,q1,median,q3,high}=raincloud?raincloudSummary(values):{low:values[0],q1:q(.25),median:q(.5),q3:q(.75),high:values.at(-1)};
+      const {low,q1,median,q3,high}=cachedPlot(entry.values,'quartiles',()=>raincloudSummary(entry.values));
+      const lower=raincloud?low:cachedPlot(entry.values,'min',()=>entry.values.reduce((a,b)=>Math.min(a,b)));
+      const upper=raincloud?high:cachedPlot(entry.values,'max',()=>entry.values.reduce((a,b)=>Math.max(a,b)));
       const boxCenter=raincloud?6:0,boxHalf=raincloud?5:20;
       const line=(value1,offset1,value2,offset2,attrs={})=>{const [x1,y1]=position(value1,index,offset1),[x2,y2]=position(value2,index,offset2);return node('line',{x1,y1,x2,y2,stroke:color,'stroke-width':2,...attrs});};
-      line(low,boxCenter,high,boxCenter);
+      line(lower,boxCenter,upper,boxCenter);
       const a=position(q1,index,boxCenter-boxHalf),b=position(q3,index,boxCenter+boxHalf);
       const box=node('rect',{x:Math.min(a[0],b[0]),y:Math.min(a[1],b[1]),width:Math.max(1,Math.abs(b[0]-a[0])),height:Math.max(1,Math.abs(b[1]-a[1])),fill:color,'fill-opacity':.3,stroke:color,'data-box':entry.label});
-      node('title',{},`${entry.label}: ${raincloud?'lower whisker':'min'}=${displayNumber(low,digits,true)}, Q1=${displayNumber(q1,digits,true)}, median=${displayNumber(median,digits,true)}, Q3=${displayNumber(q3,digits,true)}, ${raincloud?'upper whisker':'max'}=${displayNumber(high,digits,true)}`,box);
-      line(median,boxCenter-boxHalf,median,boxCenter+boxHalf,{'stroke-width':3,'data-median':median});for(const at of [low,high])line(at,boxCenter-boxHalf*.6,at,boxCenter+boxHalf*.6,{'data-whisker':at});
+      node('title',{},`${entry.label}: ${raincloud?'lower whisker':'min'}=${displayNumber(lower,digits,true)}, Q1=${displayNumber(q1,digits,true)}, median=${displayNumber(median,digits,true)}, Q3=${displayNumber(q3,digits,true)}, ${raincloud?'upper whisker':'max'}=${displayNumber(upper,digits,true)}`,box);
+      line(median,boxCenter-boxHalf,median,boxCenter+boxHalf,{'stroke-width':3,'data-median':median});for(const at of [lower,upper])line(at,boxCenter-boxHalf*.6,at,boxCenter+boxHalf*.6,{'data-whisker':at});
       if(!raincloud){const [mx,my]=position(median,index,42);node('text',{x:mx,y:my+4,fill:'var(--ink)','text-anchor':'middle','font-size':12},displayNumber(median,digits,true));}
     }
     if(density.length){

@@ -12,14 +12,19 @@ internal object CalculatorStatisticsActions {
         if(busy||regressionBusy)return
         val action=calculationAction.takeIf {it.startsWith("statistics-")} ?: "statistics-analysis"
         showStatisticsError(action,"");error=""
-        val input=try {statisticsRequest(source,removeComputationLimit)} catch(e:Exception) {showStatisticsError(action,e.message ?: "Syntax ERROR");return}
-        val calculationRequest=request().put("tree",JSONObject(input.tree.json()))
-            .put("statisticsDatasets",JSONObject(input.datasets)).put("statisticsTermLabels",JSONObject(termLabels))
-            .put("variables",variables).put("equationSteps",false).put("solutionSteps",false)
+        suspend fun compute():JSONObject {
+            val input=statisticsRequest(source,removeComputationLimit)
+            val calculationRequest=request().put("tree",JSONObject(input.tree.json()))
+                .put("statisticsDatasets",JSONObject(input.datasets)).put("statisticsTermLabels",JSONObject(termLabels))
+                .put("variables",variables).put("equationSteps",false).put("solutionSteps",false)
+            return engine.execute(calculationRequest)
+        }
         job=viewModelScope.launch {
             busy=true;error=""
             try {
-                val response=engine.execute(calculationRequest)
+                val response=if(action=="statistics-summary")
+                    summaryCache.evaluate(source,termLabels,precision,displayDigits,angle,removeComputationLimit) {compute()}
+                else compute()
                 if(response.optBoolean("ok")) {
                     statisticsResult=response;statisticsResultSource=source
                     val next=JSONObject(variables.toString())

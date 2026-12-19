@@ -51,7 +51,7 @@ import org.json.JSONArray
     var independentMethod by rememberSaveable {mutableStateOf("Welch (unequal variances)")}
     val dataColumns=statisticsColumnNames(kind)
     val meanTest=test in listOf("t test","z test")
-    val columnLabels=statisticsColumnLabels(data,kind)
+    val columnLabels=remember(data,kind) {statisticsColumnLabels(data,kind)}
     val groupedMode=dataColumns.size>1&&grouping in listOf("Group / value columns","x=group, y=value")
     val groupIndex=dataColumns.indexOf(groupColumn).coerceAtLeast(0)
     val valueIndex=dataColumns.indexOf(valueColumn).takeIf {it>=0} ?: minOf(1,dataColumns.lastIndex)

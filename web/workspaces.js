@@ -3,7 +3,7 @@ import {t,getLanguage} from './i18n.js';
 import {parse,latexInput} from './parser.js';
 import {bindMathPaste} from './math-input.js';
 import {bindEquationInput} from './equation-input.js';
-import {statisticsRequest} from './statistics-request.js';
+import {statisticsRequest,createSummaryEvaluator} from './statistics-request.js';
 import {renderFormulas} from './formula-preview.js';
 import {displayNumber} from './display-format.js';
 import {equationCommand,polynomialEquation} from './workspace-commands.js';
@@ -110,6 +110,7 @@ export function createWorkspaces({state,engine,ui,persist,restoreSelect,requestO
     }catch(exc){utilityResults.set(workspace,{error:exc.message||'Math ERROR'});}
   }
 
+  const evaluateSummary=createSummaryEvaluator();
   async function run(workspace) {
     if(utilityModes.includes(workspace)){await runUtility(workspace);return;}
     if(workspace==='equation')equationSteps.clear();
@@ -131,8 +132,13 @@ export function createWorkspaces({state,engine,ui,persist,restoreSelect,requestO
       }else if(workspace==='statistics-summary'){source=statistics.summaryExpression();advancedContext={termLabels:statistics.summaryTermLabels()};}
       else if(workspace==='statistics'){source=statistics.expression();statisticsContext=statistics.analysisSummary();advancedContext={termLabels:statistics.analysisTermLabels()};}
       else if(['statistics-advanced','statistics-preparation','statistics-tests','statistics-general','statistics-models'].includes(workspace)){source=statistics.advancedExpression(workspace);advancedContext=statistics.advancedContext(workspace);}
-      const expressionRequest=workspace.startsWith('statistics')?statisticsRequest(latexInput(source)):{tree:parse(latexInput(source))};
-      let result=await engine.execute({...requestOptions(),...expressionRequest,...(workspace==='equation'?{equationSteps:true,solutionSteps:true}:{}),...(advancedContext?.termLabels?{statisticsTermLabels:advancedContext.termLabels}:{})},{context:workspace});if(statisticsContext&&result.ok)result={...result,note:[statisticsContext,result.note].filter(Boolean).join('\n')};if(!result.ok&&statistics.showAdvancedError(result.error,workspace))return;(workspace.startsWith('statistics')?showStatisticsResult:showResult)(result,source,workspace==='equation'?equationSource():source,{decimalDisplay:workspace==='regression',statisticsTarget:workspace==='statistics'?'statistics-analysis-result':workspace.startsWith('statistics-')?workspace+'-result':''});
+      const options=requestOptions();
+      const compute=()=>{
+        const expressionRequest=workspace.startsWith('statistics')?statisticsRequest(latexInput(source)):{tree:parse(latexInput(source))};
+        return engine.execute({...options,...expressionRequest,...(workspace==='equation'?{equationSteps:true,solutionSteps:true}:{}),...(advancedContext?.termLabels?{statisticsTermLabels:advancedContext.termLabels}:{})},{context:workspace});
+      };
+      let result=workspace==='statistics-summary'?await evaluateSummary(source,advancedContext.termLabels,options,compute):await compute();
+      if(statisticsContext&&result.ok)result={...result,note:[statisticsContext,result.note].filter(Boolean).join('\n')};if(!result.ok&&statistics.showAdvancedError(result.error,workspace))return;(workspace.startsWith('statistics')?showStatisticsResult:showResult)(result,source,workspace==='equation'?equationSource():source,{decimalDisplay:workspace==='regression',statisticsTarget:workspace==='statistics'?'statistics-analysis-result':workspace.startsWith('statistics-')?workspace+'-result':''});
       if(workspace==='equation')equationSteps.show(result);
       if(advancedContext&&workspace!=='statistics-summary')statistics.showAdvancedResult(result,advancedContext,workspace);
     }catch(exc){const message=exc.message||'Math ERROR';if(!statistics.showAdvancedError(message,workspace))error(message);}

@@ -2,6 +2,7 @@ import {nativeKorean} from './native-locale.js';
 // Source strings are stable translation keys. Math expressions and user code are
 // never translated; language switches do not change their values.
 const english={
+  '다른 탭에서 변경한 내용과 충돌해 저장하지 못했습니다. 현재 작업을 내보낸 후 새로고침하세요.':'Another tab changed the same data. Your changes were not saved. Export your work before reloading.',
   '계산 엔진 로딩을 다시 시도합니다…':'Retrying engine loading…','계산 엔진 로딩 시간이 초과되었습니다. 다시 로딩을 눌러 주세요.':'Engine loading timed out. Click Reload engine to try again.',
   '작업 모드':'Workspace','그래프':'Graph','방정식':'Equations','행렬':'Matrix','벡터':'Vector','데이터 & 통계':'Data & Statistics','확률 계산':'Probability','프로그래머':'Programmer','단위 변환':'Units','상수':'Constants','팁 계산':'Tip','환율':'Currency','사용자 함수':'Functions','각도 단위':'Angle unit',
   'WebAssembly 런타임 로딩…':'Loading WebAssembly runtime…','SymPy 계산 엔진 로딩…':'Loading SymPy engine…','계산 엔진 준비 완료 · WASM':'Engine ready · WASM','계산 엔진 재시작…':'Restarting engine…','계산 엔진이 로딩 중입니다.':'The engine is still loading.','계산 중입니다. 중지한 뒤 다시 실행해 주세요.':'A calculation is running. Stop it before trying again.','계산 시간이 60초를 초과했습니다.':'Calculation exceeded the 60-second limit.','계산이 중지되었습니다.':'Calculation cancelled.','계산 엔진을 재시작합니다.':'Restarting the calculation engine.','다시 로딩':'Reload engine','중지':'Stop','엔진을 시작할 수 없습니다. 정적 서버와 빌드 파일을 확인해 주세요.':'Could not start the engine. Check the static server and build files.',

@@ -1,6 +1,7 @@
 package com.kirinonakar.symvacas.ui
 
 import android.os.SystemClock
+import kotlin.math.roundToInt
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -325,6 +326,7 @@ internal val LocalStatisticsExplanationModel=staticCompositionLocalOf<Calculator
     val yValues=remember(numericRows,dataKind) {if(dataKind!="list")numericRows.mapNotNull {it.getOrNull(1)?.toDoubleOrNull()?.takeIf {v->v.isFinite()}} else emptyList()}
     val zValues=remember(numericRows,dataKind) {if(dataColumns.size>=3)numericRows.mapNotNull {it.getOrNull(2)?.toDoubleOrNull()?.takeIf {v->v.isFinite()}} else emptyList()}
     val paired=remember(numericRows) {numericRows.mapNotNull {row->val x=row.getOrNull(0)?.toDoubleOrNull();val y=row.getOrNull(1)?.toDoubleOrNull();if(x!=null&&y!=null&&x.isFinite()&&y.isFinite())x to y else null}}
+    val columnLabels=remember(data,dataKind) {statisticsColumnLabels(data,dataKind)}
     val tableColumnLabels=remember(data,dataKind) {statisticsTableColumnLabels(data,dataKind)}
     val scatter=remember(parsedRows,dataKind,plotGrouping,scatterX,scatterY) {statisticsScatterData(parsedRows,dataKind,plotGrouping,scatterX,scatterY)}
     val scatterColumns=scatter.columns
@@ -422,14 +424,31 @@ internal val LocalStatisticsExplanationModel=staticCompositionLocalOf<Calculator
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val tableWidth=maxOf(maxWidth,if(tableColumns.size>3)(tableColumns.size*90+78).dp else 0.dp)
                 val headerHeight=if(tableColumns.size>1)62.dp else 31.dp
-                Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                val horizontal=rememberScrollState()
+                val viewport=constraints.maxWidth
+                val width=with(LocalDensity.current) {tableWidth.roundToPx()}
+                val fixed=with(LocalDensity.current) {32.dp.roundToPx()+30.dp.roundToPx()+2*1.dp.roundToPx()}
+                val count=tableColumns.size
+                val cellWidth=(width-fixed).coerceAtLeast(count).toFloat()/count
+                val visible by remember(horizontal,viewport,fixed,cellWidth,count) {
+                    derivedStateOf { visibleStatisticsColumns(horizontal.value,viewport,fixed,cellWidth,count) }
+                }
+                val density=LocalDensity.current
+                // Round shared boundaries rather than accumulating per-cell rounding errors.
+                fun span(from:Int,to:Int)=with(density) {
+                    ((to*cellWidth).roundToInt()-(from*cellWidth).roundToInt()).toDp()
+                }
+                fun cellModifier(column:Int)=Modifier.width(span(column,column+1)-1.dp)
+                Box(Modifier.fillMaxWidth().horizontalScroll(horizontal)) {
                     Column(Modifier.width(tableWidth).border(1.dp,grid).testTag("statistics-table")) {
                         Row(Modifier.fillMaxWidth().height(30.dp).background(LocalInstrument.current.scientific)) {
                             StatHeader("",Modifier.width(32.dp)); VerticalDivider(color=grid,thickness=1.dp)
                             StatHeader("#",Modifier.width(30.dp)); VerticalDivider(color=grid,thickness=1.dp)
-                            tableColumns.forEachIndexed {column,name->
+                            Spacer(Modifier.width(span(0,visible.first)))
+                            for(column in visible) key(column) {
+                                val name=tableColumns[column]
                                 val headerDescription=tr("Edit column header")+": $name"
-                                StatHeader(name,Modifier.weight(1f).testTag("statistics-header-$column").clickable(role=Role.Button) {
+                                StatHeader(name,cellModifier(column).testTag("statistics-header-$column").clickable(role=Role.Button) {
                                     val stored=statisticsCsvRows(data)
                                     editingHeaderText=if(statisticsHasHeader(stored))stored.first().getOrElse(column){dataColumns[column]} else if(dataKind=="list")"value" else dataColumns[column]
                                     editingHeaderColumn=column;editingHeaderError=""
@@ -442,8 +461,9 @@ internal val LocalStatisticsExplanationModel=staticCompositionLocalOf<Calculator
                             Row(Modifier.fillMaxWidth().height(30.dp).background(LocalInstrument.current.scientific)) {
                                 Box(Modifier.width(32.dp).fillMaxHeight()); VerticalDivider(color=grid,thickness=1.dp)
                                 Box(Modifier.width(30.dp).fillMaxHeight()); VerticalDivider(color=grid,thickness=1.dp)
-                                tableColumns.forEachIndexed {column,_->
-                                    Row(Modifier.weight(1f).fillMaxHeight()) {
+                                Spacer(Modifier.width(span(0,visible.first)))
+                                for(column in visible) key(column) {
+                                    Row(cellModifier(column).fillMaxHeight()) {
                                         StatColumnAction("◀",column>0,tr("Move column left"),Modifier.weight(1f)) {editDataset {data=statisticsMoveColumn(data,column,-1)}}
                                         StatColumnAction("▶",column<tableColumns.lastIndex,tr("Move column right"),Modifier.weight(1f)) {editDataset {data=statisticsMoveColumn(data,column,1)}}
                                         StatColumnAction("×",true,tr("Delete column"),Modifier.weight(1f)) {
@@ -465,14 +485,24 @@ internal val LocalStatisticsExplanationModel=staticCompositionLocalOf<Calculator
                         }
                         LazyColumn(Modifier.fillMaxWidth().heightIn(max=(if(editorExpanded)600.dp else 300.dp)-headerHeight)) {
                             itemsIndexed(parsedRows) {index,row->
-                                val cellFocus=remember(index,tableColumns.size) {List(tableColumns.size){FocusRequester()} }
+                                val firstFocus=remember(index) {FocusRequester()}
+                                var focusedColumn by remember(index,count) {mutableIntStateOf(-1)}
                                 Row(Modifier.fillMaxWidth().height(44.dp)) {
                                     StatRemoveRow(Modifier.width(32.dp).fillMaxHeight(),index) {editDataset {data=statisticsReplaceDataRows(data,currentRows().filterIndexed {i,_->i!=index})}}
                                     VerticalDivider(color=grid,thickness=1.dp)
-                                    Box(Modifier.width(30.dp).fillMaxHeight().then(statCellTouch(cellFocus.first())),contentAlignment=Alignment.Center){Text("${index+1}",fontSize=12.sp,color=LocalInstrument.current.muted)}
+                                    Box(Modifier.width(30.dp).fillMaxHeight().then(statCellTouch(firstFocus)),contentAlignment=Alignment.Center){Text("${index+1}",fontSize=12.sp,color=LocalInstrument.current.muted)}
                                     VerticalDivider(color=grid,thickness=1.dp)
-                                    repeat(tableColumns.size) {column->
-                                        StatCell(row.getOrElse(column){""},Modifier.weight(1f),cellFocus[column],"statistics-cell-$index-$column") {text->
+                                    val columns=if(focusedColumn>=0&&focusedColumn !in visible)
+                                        (visible.toList()+focusedColumn).sorted() else visible
+                                    var previous=0
+                                    for(column in columns) key(column) {
+                                        if(column>previous)Spacer(Modifier.width(span(previous,column)))
+                                        previous=column+1
+                                        val focus=if(column==0)firstFocus else remember {FocusRequester()}
+                                        val cell=cellModifier(column).onFocusChanged {
+                                            if(it.isFocused)focusedColumn=column else if(focusedColumn==column)focusedColumn=-1
+                                        }
+                                        StatCell(row.getOrElse(column){""},cell,focus,"statistics-cell-$index-$column") {text->
                                             editDataset("cell:$index:$column") {
                                                 val next=currentRows().toMutableList()
                                                 if(index !in next.indices)return@editDataset
@@ -493,21 +523,29 @@ internal val LocalStatisticsExplanationModel=staticCompositionLocalOf<Calculator
         }
         StatisticsSectionToggle("Summary & preperation",summaryExpanded,"statistics-summary-toggle") {m.setStatisticsSectionExpanded("summary",!summaryExpanded)}
         if(summaryExpanded)Column(verticalArrangement=Arrangement.spacedBy(2.dp)) {
+            // Keep only the most recent plan: an overall summary can contain the entire CSV.
+            val plans=remember(data,dataKind) {mutableMapOf<Int,StatisticsSummaryPlan>()}
+            fun planFor(column:Int):StatisticsSummaryPlan {
+                plans[column]?.let {return it}
+                val plan=if(column<0)statisticsOverallPlan(data,dataKind) else statisticsSummaryPlan(data,dataKind,column)
+                plans.clear();plans[column]=plan
+                return plan
+            }
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
                 Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
                     val summaryActionModifier=Modifier.heightIn(min=28.dp)
                     SmallAction("Overall",translate=false,modifier=summaryActionModifier.testTag("statistics-summary-overall")) {
-                        runCatching {statisticsOverallPlan(data,dataKind)}.onSuccess {plan->
+                        runCatching {planFor(-1)}.onSuccess {plan->
                             m.calculationAction="statistics-summary";m.calculateStatistics(plan.source,statisticsTermLabels=plan.termLabels)
                         }.onFailure {m.showStatisticsError("statistics-summary",it.message.orEmpty())}
                     }
-                    fun summarize(command:String,columnIndex:Int=0) {m.calculationAction="statistics-summary";m.calculateStatistics(command,statisticsTermLabels=mapOf("sample:1" to statisticsColumnLabels(data,dataKind)[columnIndex]))}
-                    dataColumns.indices.forEach {column->SmallAction(statisticsColumnLabels(data,dataKind)[column],translate=false,modifier=summaryActionModifier){
-                        runCatching {statisticsSummaryPlan(data,dataKind,column)}.onSuccess {plan->
+                    fun summarize(command:String,columnIndex:Int=0) {m.calculationAction="statistics-summary";m.calculateStatistics(command,statisticsTermLabels=mapOf("sample:1" to columnLabels[columnIndex]))}
+                    dataColumns.indices.forEach {column->SmallAction(columnLabels[column],translate=false,modifier=summaryActionModifier){
+                        runCatching {planFor(column)}.onSuccess {plan->
                             m.calculationAction="statistics-summary";m.calculateStatistics(plan.source,statisticsTermLabels=plan.termLabels)
                         }.onFailure {m.showStatisticsError("statistics-summary",it.message.orEmpty())}
                     }}
-                    val correlationCommand=statisticsCorrelationCommand(numericRows,dataKind)
+                    val correlationCommand=remember(numericRows,dataKind) {statisticsCorrelationCommand(numericRows,dataKind)}
                     if(dataKind=="xy")SmallAction("correlation",active=if(correlationCommand==null)false else null,translate=false,modifier=summaryActionModifier.testTag("statistics-correlation")){correlationCommand?.let {summarize(it)}}
                 }
             }
@@ -582,13 +620,13 @@ internal val LocalStatisticsExplanationModel=staticCompositionLocalOf<Calculator
                         StatisticsSelectionTitle("Correlation method")
                         Choices(listOf("Pearson (p)","Spearman (s)","Kendall (k)"),when(heatMapCorrelation){"spearman"->"Spearman (s)";"kendall"->"Kendall (k)";else->"Pearson (p)"},{heatMapCorrelation=when(it){"Spearman (s)"->"spearman";"Kendall (k)"->"kendall";else->"pearson"}})
                         if(heatMapAxisIndices.isEmpty())Text(tr("No numeric columns"),fontSize=11.sp,color=LocalInstrument.current.muted)
-                        HeatMapAxisPicker("X axis variables",heatMapAxisIndices.map {it to statisticsColumnLabels(data,dataKind)[it]},heatMapXSelection) {index->
+                        HeatMapAxisPicker("X axis variables",heatMapAxisIndices.map {it to columnLabels[it]},heatMapXSelection) {index->
                             val adding=index !in heatMapXSelection
                             val next=if(adding)heatMapXSelection+index else heatMapXSelection-index
                             heatMapXColumns=encodeHeatMapSelection(next)
                             heatMapYColumns=encodeHeatMapSelection(heatMapYSelection-index)
                         }
-                        HeatMapAxisPicker("Y axis variables",heatMapAxisIndices.map {it to statisticsColumnLabels(data,dataKind)[it]},heatMapYSelection) {index->
+                        HeatMapAxisPicker("Y axis variables",heatMapAxisIndices.map {it to columnLabels[it]},heatMapYSelection) {index->
                             val adding=index !in heatMapYSelection
                             val next=if(adding)heatMapYSelection+index else heatMapYSelection-index
                             heatMapYColumns=encodeHeatMapSelection(next)
@@ -599,14 +637,14 @@ internal val LocalStatisticsExplanationModel=staticCompositionLocalOf<Calculator
                 if((plotType=="Scatter"&&dataColumns.size>=3)||(plotType!="Scatter"&&!(plotType=="Bar"&&dataColumns.size<=2)&&!(plotType=="Heat map"&&heatMapMode=="correlation")&&dataColumns.size>1)) {
                     StatisticsSelectionTitle("Plot grouping")
                     val groupingIds=listOf("columns")+dataColumns.indices.map {"column:$it"}
-                    val groupingLabels=listOf(tr(if(plotType=="Scatter")"None" else "Columns"))+statisticsColumnLabels(data,dataKind)
+                    val groupingLabels=listOf(tr(if(plotType=="Scatter")"None" else "Columns"))+columnLabels
                     val selectedGrouping=statisticsPlotGroupingColumn(plotGrouping,dataColumns.size).takeIf {it>=0}?.let {"column:$it"} ?: "columns"
                     Choices(groupingLabels,groupingLabels[groupingIds.indexOf(selectedGrouping)],{plotGrouping=groupingIds[groupingLabels.indexOf(it)]},translate=false)
                 }
             }
             if(plotType=="Scatter"&&dataColumns.size>=2) {
                 val axisColumns=dataColumns.indices.filter {it!=scatterColumns.groupColumn}
-                val labels=statisticsColumnLabels(data,dataKind)
+                val labels=columnLabels
                 StatisticsSelectionTitle("X column")
                 Choices(axisColumns.map {labels[it]},labels[scatterColumns.xColumn],{label->
                     val next=labels.indexOf(label);if(next==scatterColumns.yColumn)scatterY=scatterColumns.xColumn;scatterX=next
@@ -632,12 +670,12 @@ internal val LocalStatisticsExplanationModel=staticCompositionLocalOf<Calculator
             val heatMap=if(heatMapClustering)clustered?.takeIf {it.first==clusterRequest}?.second else heatMapInput
             if(plotType=="Heat map"&&heatMapClustering&&heatMap==null)Text(tr("Clustering…"),fontSize=12.sp,color=LocalInstrument.current.muted)
             heatMap?.let {StatisticsHeatMap(it,m.displayDigits,heatMapFit)}
-            val namedBars=remember(plotType,parsedRows,dataKind,plotGrouping,data) {if(plotType=="Bar"&&dataKind!="list")statisticsNamedBarData(parsedRows,dataKind,if(dataColumns.size<=2)"columns" else plotGrouping,statisticsColumnLabels(data,dataKind)) else null}
-            val plotPanels=if(plotType=="Heat map")emptyList() else if(plotType=="Scatter"||namedBars!=null)listOf(StatisticsPlotPanel("",emptyList())) else statisticsPlotPanels(parsedRows,dataKind,plotGrouping,statisticsColumnLabels(data,dataKind))
+            val namedBars=remember(plotType,parsedRows,dataKind,plotGrouping,data) {if(plotType=="Bar"&&dataKind!="list")statisticsNamedBarData(parsedRows,dataKind,if(dataColumns.size<=2)"columns" else plotGrouping,columnLabels) else null}
+            val plotPanels=remember(parsedRows,dataKind,plotGrouping,plotType,namedBars,columnLabels) {if(plotType=="Heat map")emptyList() else if(plotType=="Scatter"||namedBars!=null)listOf(StatisticsPlotPanel("",emptyList())) else statisticsPlotPanels(parsedRows,dataKind,plotGrouping,columnLabels)}
             plotPanels.forEach {panel->
                 if(panel.label.isNotBlank())Text(panel.label,style=MaterialTheme.typography.titleSmall)
                 StatisticsPlot(plotType,if(plotType=="Scatter")plotPairs else xValues.mapIndexed {i,v->i.toDouble() to v},xValues,yValues,if(fitVisible)m.regressionCurve.orEmpty() else emptyList(),if(fitVisible&&m.regressionMode !in listOf("randomforest","randomforestclassifier","randomforestregressor","svm","svc","svr"))m.regressionFit else "",m.displayDigits,fitVisible&&m.regressionMode=="linear",m.regressionCorrelation,tertiary=zValues,allColumns=panel.series,xDateOrigin=scatter.dateAxis?.origin,
-                    xAxisLabel=if(fitVisible)fittedVariables["x"] ?: "x" else statisticsColumnLabels(data,dataKind).getOrElse(scatterColumns.xColumn){"x"},yAxisLabel=if(fitVisible)fittedResponseName else statisticsColumnLabels(data,dataKind).getOrElse(scatterColumns.yColumn){"y"},
+                    xAxisLabel=if(fitVisible)fittedVariables["x"] ?: "x" else columnLabels.getOrElse(scatterColumns.xColumn){"x"},yAxisLabel=if(fitVisible)fittedResponseName else columnLabels.getOrElse(scatterColumns.yColumn){"y"},
                     fitPrefix=if(fitVisible&&(m.regressionMode.startsWith("logistic")||m.regressionMode=="bayeslogistic"))"P($fittedResponseName = 1) = " else if(fitVisible)"$fittedResponseName ≈ " else "y ≈ ",fitVariables=if(fitVisible&&m.regressionMode in listOf("logistic","polynomial","ridge","lasso","elasticnet","logisticridge","logisticlasso","logisticelasticnet","randomforest","randomforestclassifier","randomforestregressor","svm","svc","svr","bayeslinear","bayeslogistic"))fittedVariables else emptyMap(),orientation=plotOrientation,namedBars=namedBars,histogramKde=histogramKde,scatterSeries=if(scatterColumns.groupColumn>=0)scatter.series else null)
             }
             if(scatter.dateAxis!=null&&plotType=="Scatter")StatisticsExplanation("Plot details",if(isKorean())"회귀식의 x: ${scatter.dateAxis.origin.plusDays(1)} = 1일째" else "Regression x: ${scatter.dateAxis.origin.plusDays(1)} = day 1","statistics-date-regression-help")
@@ -730,7 +768,7 @@ internal val LocalStatisticsExplanationModel=staticCompositionLocalOf<Calculator
                 }
                 if(dataColumns.size>1&&(regularized||regression in listOf("multiple","logistic","polynomial","randomforest","svm","bayeslinear","bayeslogistic"))) {
                     StatisticsSelectionTitle("Dependent variable")
-                    val responseLabels=statisticsColumnLabels(data,dataKind)
+                    val responseLabels=columnLabels
                     Choices(responseLabels,responseLabels.getOrNull(responseColumn).orEmpty(),{name->m.clearRegression();logisticResponse=responseLabels.indexOf(name).toString()},translate=false)
                     if(regression=="logistic"&&regularization=="none") {
                         StatisticsSelectionTitle("Firth correction")
